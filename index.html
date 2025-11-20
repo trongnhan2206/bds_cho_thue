@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quản Lý Bất Động Sản Cho Thuê</title>
+    <!-- Tailwind CSS CDN miễn phí -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons CDN miễn phí -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
+        #app-container { max-width: 480px; margin: 0 auto; box-shadow: 0 4px 6px rgba(0,0,0,0.1); min-height: 100vh; background: white; }
+        .icon { display: inline-block; vertical-align: middle; stroke-width: 2; }
+        [data-lucide] { display: inline-flex; align-items: center; justify-content: center; }
+    </style>
+</head>
+<body class="bg-gray-100">
+    <div id="app-container">
+        <!-- Loader -->
+        <div id="loading-screen" class="min-h-screen flex items-center justify-center hidden">
+            <div class="flex flex-col items-center">
+                <svg data-lucide="loader" class="w-8 h-8 animate-spin text-blue-600 icon"></svg>
+                <p class="mt-2 text-gray-600">Đang tải...</p>
+            </div>
+        </div>
+        
+    <!-- Nội dung chính -->
+    <div id="main-content"></div>
+</div>
+
+<!-- Modal -->
+<div id="modal-root"></div>
+
+<script>
+    // Khởi tạo icon Lucide
+    function updateIcons() {
+        lucide.createIcons();
+    }
+
+    // State toàn cục
+    let properties = JSON.parse(localStorage.getItem('properties')) || [];
+    let currentView = 'list';
+    let currentEditingId = null;
+    let selectedItem = null;
+    let formData = {
+        title: '', content: '', price: '', phone: '', address: '', commission: '',
+        district: 'Quận Tân Bình', type: 'Chung Cư', project: '', images: [], 
+        isRented: false
+    };
+    let filterQuan = "Tất cả quận";
+    let filterLoai = "Tất cả loại";
+    let sortOrder = "newest";
+
+    const LIST_QUAN = ["Tất cả quận", "Quận 1", "Bình Thạnh", "Phú Nhuận", "Quận Tân Bình", "Tân Phú", "Bình Tân", "Gò Vấp", "Quận 12"];
+    const LIST_LOAI = ["Tất cả loại", "Chung Cư", "CHDV", "Nhà NC", "MBKD"];
+
+    // DOM Elements
+    const mainContentEl = document.getElementById('main-content');
+    const modalRootEl = document.getElementById('modal-root');
+
+    // Hàm hiển thị thông báo
+    function showMessage(message, type = 'success') {
+        const bgColor = type === 'success' ? 'bg-green-500' : 'bg-red-500';
+        const msgEl = document.createElement('div');
+        msgEl.className = `fixed top-0 left-0 right-0 p-4 text-white text-center font-bold ${bgColor} shadow-xl z-50 transition-all duration-300 transform translate-y-0`;
+        msgEl.innerHTML = message;
+        document.body.appendChild(msgEl);
+        setTimeout(() => {
+            msgEl.style.transform = 'translateY(-100%)';
+            setTimeout(() => msgEl.remove(), 300);
+        }, 3000);
+    }
+
+    // Định dạng giá
+    function formatPrice(price) {
+        if (!price) return '';
+        return String(price).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    }
+
+    // Lưu dữ liệu vào LocalStorage
+    function saveProperties() {
+        localStorage.setItem('properties', JSON.stringify(properties));
+    }
+
+    // Xử lý submit form
+    function handleSubmit(e) {
+        e.preventDefault();
+        const data = { ...formData, id: currentEditingId || Date.now(), timestamp: Date.now() };
+        if (currentEditingId) {
+            const index = properties.findIndex(p => p.id === currentEditingId);
+            properties[index] = data;
+            showMessage("Cập nhật thành công!");
+        } else {
+            properties.push(data);
+            showMessage("Đăng tin thành công!");
+        }
+        saveProperties();
+        changeView('list');
+    }
+
+    // Xóa tin
+    function handleDelete(id) {
+        properties = properties.filter(p => p.id !== id);
+        saveProperties();
+        showMessage("Xóa thành công!");
+        if (currentView === 'detail') changeView('list');
+        renderApp();
+    }
+
+    // Toggle rented
+    function toggleRented(id) {
+        const prop = properties.find(p => p.id === id);
+        prop.isRented = !prop.isRented;
+        saveProperties();
+        renderApp();
+    }
+
+    // Upload hình
+    function handleImageUpload(e) {
+        const files = Array.from(e.target.files);
+        Promise.all(files.map(file => new Promise((res, rej) => {
+            const reader = new FileReader();
+            reader.onload = e => res(e.target.result);
+            reader.onerror = rej;
+            reader.readAsDataURL(file);
+        }))).then(images => {
+            formData.images = [...formData.images, ...images];
+            renderFormView();
+        });
+    }
+
+    // Xóa hình
+    function removeImage(index) {
+        formData.images.splice(index, 1);
+        renderFormView();
+    }
+
+    // Chuyển view
+    function changeView(newView, item = null) {
+        currentView = newView;
+        if (newView === 'form') {
+            currentEditingId = item ? item.id : null;
+            formData = item ? { ...item } : {
+                title: '', content: '', price: '', phone: '', address: '', commission: '',
+                district: 'Quận Tân Bình', type: 'Chung Cư', project: '', images: [], isRented: false
+            };
+        } else if (newView === 'detail') {
+            selectedItem = item;
+        }
+        renderApp();
+    }
+
+    // Render app
+    function renderApp() {
+        if (currentView === 'form') renderFormView();
+        else if (currentView === 'detail') renderDetailView();
+        else renderListView();
+        updateIcons();
+    }
+
+    // Render list view
+    function renderListView() {
+        const filtered = properties
+            .filter(item => (filterQuan === "Tất cả quận" || item.district === filterQuan) && (filterLoai === "Tất cả loại" || item.type === filterLoai))
+            .sort((a, b) => {
+                if (sortOrder === 'price_asc') return a.price - b.price;
+                if (sortOrder === 'price_desc') return b.price - a.price;
+                return b.timestamp - a.timestamp;
+            });
+
+        const listHtml = filtered.map(item => `
+            <div class="bg-white rounded-xl shadow-md p-4 mb-4 cursor-pointer" onclick="changeView('detail', ${JSON.stringify(item)})">
+                <div class="flex">
+                    <img src="${item.images[0] || ''}" alt="Thumbnail" class="w-24 h-24 object-cover rounded-md mr-4">
+                    <div>
+                        <h3 class="font-bold">${item.title}</h3>
+                        <p>${item.district} - ${item.type}</p>
+                        <p class="text-red-600 font-bold">${formatPrice(item.price)} VNĐ</p>
+                        <p>SĐT: ${item.phone}</p>
+                        ${item.type === 'Chung Cư' ? `<p>Dự án: ${item.project}</p>` : ''}
+                        ${item.isRented ? '<span class="text-red-500">Đã thuê</span>' : ''}
+                    </div>
+                </div>
+                <div class="flex justify-end mt-2">
+                    <button onclick="event.stopPropagation(); changeView('form', ${JSON.stringify(item)})">Sửa</button>
+                    <button onclick="event.stopPropagation(); handleDelete(${item.id})">Xóa</button>
+                    <button onclick="event.stopPropagation(); toggleRented(${item.id})">Toggle Thuê</button>
+                </div>
+            </div>
+        `).join('');
+
+        mainContentEl.innerHTML = `
+            <div class="p-4">
+                <h1 class="text-xl font-bold mb-4">Danh sách BĐS</h1>
+                <select onchange="filterQuan = this.value; renderListView()">
+                    ${LIST_QUAN.map(q => `<option ${q === filterQuan ? 'selected' : ''}>${q}</option>`).join('')}
+                </select>
+                <select onchange="filterLoai = this.value; renderListView()">
+                    ${LIST_LOAI.map(l => `<option ${l === filterLoai ? 'selected' : ''}>${l}</option>`).join('')}
+                </select>
+                <select onchange="sortOrder = this.value; renderListView()">
+                    <option value="newest">Mới nhất</option>
+                    <option value="price_asc">Giá thấp đến cao</option>
+                    <option value="price_desc">Giá cao đến thấp</option>
+                </select>
+                <div>${listHtml}</div>
+                <button onclick="changeView('form')" class="bg-blue-500 text-white p-2 rounded">Đăng tin mới</button>
+            </div>
+        `;
+    }
+
+    // Render form view
+    function renderFormView() {
+        const isEditing = currentEditingId !== null;
+        mainContentEl.innerHTML = `
+            <div class="p-4">
+                <h1 class="text-xl font-bold mb-4">${isEditing ? 'Sửa tin' : 'Đăng tin mới'}</h1>
+                <form onsubmit="handleSubmit(event)">
+                    <input type="text" placeholder="Tiêu đề" value="${formData.title}" onchange="formData.title = this.value" class="block w-full mb-2 p-2 border">
+                    <textarea placeholder="Nội dung" onchange="formData.content = this.value" class="block w-full mb-2 p-2 border">${formData.content}</textarea>
+                    <select onchange="formData.district = this.value">
+                        ${LIST_QUAN.slice(1).map(q => `<option ${q === formData.district ? 'selected' : ''}>${q}</option>`).join('')}
+                    </select>
+                    <select onchange="formData.type = this.value; renderFormView()">
+                        ${LIST_LOAI.slice(1).map(l => `<option ${l === formData.type ? 'selected' : ''}>${l}</option>`).join('')}
+                    </select>
+                    ${formData.type === 'Chung Cư' ? `<input type="text" placeholder="Dự án" value="${formData.project}" onchange="formData.project = this.value" class="block w-full mb-2 p-2 border">` : ''}
+                    <input type="number" placeholder="Giá" value="${formData.price}" onchange="formData.price = this.value" class="block w-full mb-2 p-2 border">
+                    <input type="tel" placeholder="SĐT chủ" value="${formData.phone}" onchange="formData.phone = this.value" class="block w-full mb-2 p-2 border">
+                    <input type="text" placeholder="Hoa hồng" value="${formData.commission}" onchange="formData.commission = this.value" class="block w-full mb-2 p-2 border">
+                    <input type="text" placeholder="Địa chỉ" value="${formData.address}" onchange="formData.address = this.value" class="block w-full mb-2 p-2 border">
+                    <label>Ảnh/Video: <input type="file" multiple accept="image/*,video/*" onchange="handleImageUpload(event)"></label>
+                    <div class="flex flex-wrap">
+                        ${formData.images.map((img, i) => `<img src="${img}" class="w-20 h-20 object-cover m-1"><button onclick="removeImage(${i})">X</button>`).join('')}
+                    </div>
+                    <button type="submit" class="bg-green-500 text-white p-2 rounded">Lưu</button>
+                    <button type="button" onclick="changeView('list')" class="bg-gray-500 text-white p-2 rounded">Hủy</button>
+                </form>
+            </div>
+        `;
+    }
+
+    // Render detail view
+    function renderDetailView() {
+        if (!selectedItem) return;
+        const item = selectedItem;
+        mainContentEl.innerHTML = `
+            <div class="p-4">
+                <h1 class="text-xl font-bold mb-4">${item.title}</h1>
+                <p>${item.content}</p>
+                <p>Quận: ${item.district}</p>
+                <p>Loại: ${item.type}</p>
+                ${item.type === 'Chung Cư' ? `<p>Dự án: ${item.project}</p>` : ''}
+                <p>Giá: ${formatPrice(item.price)} VNĐ</p>
+                <p>SĐT: <a href="tel:${item.phone}">${item.phone}</a></p>
+                <p>Hoa hồng: ${item.commission}</p>
+                <p>Địa chỉ: ${item.address}</p>
+                <p>Trạng thái: ${item.isRented ? 'Đã thuê' : 'Còn trống'}</p>
+                <div class="flex flex-wrap">
+                    ${item.images.map(img => `<img src="${img}" class="w-32 h-32 object-cover m-2 cursor-pointer" onclick="showImageModal('${img}')">`).join('')}
+                </div>
+                <button onclick="changeView('list')" class="bg-blue-500 text-white p-2 rounded">Quay lại</button>
+            </div>
+        `;
+    }
+
+    // Modal xem ảnh lớn
+    function showImageModal(img) {
+        modalRootEl.innerHTML = `
+            <div class="fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center z-50">
+                <img src="${img}" class="max-w-full max-h-full">
+                <button onclick="modalRootEl.innerHTML = ''" class="absolute top-4 right-4 text-white">X</button>
+            </div>
+        `;
+    }
+
+    // Khởi chạy
+    window.changeView = changeView;
+    window.handleSubmit = handleSubmit;
+    window.handleDelete = handleDelete;
+    window.toggleRented = toggleRented;
+    window.handleImageUpload = handleImageUpload;
+    window.removeImage = removeImage;
+    window.showImageModal = showImageModal;
+    renderApp();
+</script></body>
+</html>
+
